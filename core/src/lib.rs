@@ -45,7 +45,7 @@ impl Default for SessionConfig {
             channels: relay_proto::DEFAULT_CHANNELS,
             heartbeat_interval: Duration::from_secs(1),
             max_missed_heartbeats: 3,
-            jitter_buffer_frames: 2, // ~20 ms at 10 ms frames
+            jitter_buffer_frames: 5, // ~50 ms at 10 ms frames (WiFi resilience)
             enable_downlink: true,
             enable_uplink: true,
         }
@@ -149,22 +149,28 @@ where
 
         // Deadline-driven loop: sequential processing avoids borrow-checker
         // conflicts with tokio::select! + &mut self.
+        // Downlink is drained in a tight non-blocking loop so multiple
+        // WiFi packets don't queue up and cause jitter.
         let mut next_heartbeat = time::Instant::now() + self.config.heartbeat_interval;
         let mut next_output = time::Instant::now() + output_interval;
 
         loop {
             let now = time::Instant::now();
-            let sleep_for = next_output.min(next_heartbeat).saturating_duration_since(now);
+            let next_event = next_output.min(next_heartbeat);
+            let sleep_for = next_event.saturating_duration_since(now);
 
-            // 1. Downlink: receive → decode → jitter buffer
+            // 1. Downlink: drain ALL available packets into jitter buffer
+            //    (non-blocking poll with 1ms timeout so we don't starve uplink/output)
             if self.config.enable_downlink {
-                match time::timeout(sleep_for, self.transport.recv_downlink(&mut buf)).await {
-                    Ok(Ok(n)) => {
-                        self.handle_downlink_audio_jitter(&mut buf[..n], &jitter, frame_size)?;
-                        self.missed_heartbeats = 0; // link is alive
+                loop {
+                    match time::timeout(Duration::from_millis(1), self.transport.recv_downlink(&mut buf)).await {
+                        Ok(Ok(n)) => {
+                            self.handle_downlink_audio_jitter(&mut buf[..n], &jitter, frame_size)?;
+                            self.missed_heartbeats = 0; // link is alive
+                        }
+                        Ok(Err(e)) => return Err(SessionError::Transport(Box::new(e))),
+                        Err(_) => break, // no more packets available right now
                     }
-                    Ok(Err(e)) => return Err(SessionError::Transport(Box::new(e))),
-                    Err(_) => {} // timeout — no downlink data before next timer event
                 }
             }
 
@@ -192,6 +198,14 @@ where
                         .map_err(|e| SessionError::Audio(Box::new(e)))?;
                 }
                 next_output = now + output_interval;
+            }
+
+            // 4. Sleep until next scheduled event (avoid busy-looping)
+            let now = time::Instant::now();
+            let next_event = next_output.min(next_heartbeat);
+            let sleep_for = next_event.saturating_duration_since(now);
+            if sleep_for > Duration::ZERO {
+                time::sleep(sleep_for).await;
             }
         }
     }

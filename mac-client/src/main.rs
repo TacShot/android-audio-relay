@@ -76,6 +76,14 @@ struct Cli {
     /// Send Mac mic audio to Android speaker (uplink)
     #[arg(long, default_value_t = true)]
     uplink: bool,
+
+    /// Disable downlink (Android mic → Mac speaker)
+    #[arg(long = "no-downlink")]
+    no_downlink: bool,
+
+    /// Disable uplink (Mac mic → Android speaker)
+    #[arg(long = "no-uplink")]
+    no_uplink: bool,
 }
 
 #[tokio::main]
@@ -204,8 +212,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let config = SessionConfig {
         sample_rate: cli.sample_rate as u16,
         channels: 1,
-        enable_downlink: cli.downlink,
-        enable_uplink: cli.uplink,
+        enable_downlink: if cli.no_downlink { false } else { cli.downlink },
+        enable_uplink: if cli.no_uplink { false } else { cli.uplink },
         ..Default::default()
     };
 
