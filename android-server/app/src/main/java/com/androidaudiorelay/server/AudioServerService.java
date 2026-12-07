@@ -200,6 +200,10 @@ public class AudioServerService extends Service {
 
                 if (msgType == 0x00) { // HELLO
                     Log.i(TAG, "HELLO received, v=" + version + " seq=" + seqNum);
+                    // Learn Mac's IP from TCP control channel so we can send
+                    // audio back even before receiving any downlink UDP packet.
+                    macAddress = sock.getInetAddress();
+                    Log.i(TAG, "Learned Mac address: " + macAddress.getHostAddress());
                     sendHelloAck(out, seqNum);
                 } else if (msgType == 0x04) { // DISCONNECT
                     Log.i(TAG, "DISCONNECT received");

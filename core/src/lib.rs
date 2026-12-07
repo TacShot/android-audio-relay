@@ -182,10 +182,16 @@ where
             // 3. Timer dispatch
             let now = time::Instant::now();
             if now >= next_heartbeat {
-                self.send_heartbeat().await?;
-                self.missed_heartbeats += 1;
-                if self.missed_heartbeats >= self.config.max_missed_heartbeats {
-                    return Err(SessionError::LinkDead);
+                match self.send_heartbeat().await {
+                    Ok(()) => {
+                        self.missed_heartbeats = 0; // control channel is alive
+                    }
+                    Err(e) => {
+                        self.missed_heartbeats += 1;
+                        if self.missed_heartbeats >= self.config.max_missed_heartbeats {
+                            return Err(SessionError::LinkDead);
+                        }
+                    }
                 }
                 next_heartbeat = now + self.config.heartbeat_interval;
             }
