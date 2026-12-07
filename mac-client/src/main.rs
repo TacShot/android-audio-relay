@@ -76,6 +76,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let android_ip: std::net::IpAddr = cli.android_ip.parse()?;
     let control_addr: SocketAddr = SocketAddr::new(android_ip, cli.control_port);
+    eprintln!("relay-mac: connecting to {} ({})", cli.android_ip, control_addr);
 
     // Shared rings: input ring fills from cpal mic callback, session drains.
     // Output ring fills from session, cpal speaker callback drains.
