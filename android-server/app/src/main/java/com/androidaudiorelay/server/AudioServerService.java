@@ -26,8 +26,10 @@ import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.net.StandardSocketOptions;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.nio.channels.DatagramChannel;
 
 public class AudioServerService extends Service {
     private static final String TAG = "AudioRelayServer";
@@ -102,10 +104,17 @@ public class AudioServerService extends Service {
             // Start audio capture + playback first
             startAudio();
 
-            // UDP sockets
-            downlinkSocket = new DatagramSocket(DOWNLINK_PORT);
-            uplinkSocket = new DatagramSocket(UPLINK_PORT);
+            // UDP sockets with SO_REUSEADDR so we can rebind quickly after restart
+            DatagramChannel downlinkChannel = DatagramChannel.open();
+            downlinkChannel.setOption(StandardSocketOptions.SO_REUSEADDR, true);
+            downlinkChannel.bind(new InetSocketAddress(DOWNLINK_PORT));
+            downlinkSocket = downlinkChannel.socket();
             downlinkSocket.setSoTimeout(100);
+
+            DatagramChannel uplinkChannel = DatagramChannel.open();
+            uplinkChannel.setOption(StandardSocketOptions.SO_REUSEADDR, true);
+            uplinkChannel.bind(new InetSocketAddress(UPLINK_PORT));
+            uplinkSocket = uplinkChannel.socket();
             uplinkSocket.setSoTimeout(100);
 
             // TCP control socket
