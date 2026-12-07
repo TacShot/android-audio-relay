@@ -1,0 +1,13 @@
+[package]
+name = "relay-core"
+description = "Session core: heartbeat, seq numbers, CRC, reconnect logic"
+
+edition = "2021"
+
+[dependencies]
+relay-proto = { path = "../proto" }
+relay-transport = { path = "../transport" }
+relay-audio = { path = "../audio" }
+relay-codec = { path = "../codec" }
+tokio = { version = "1", features = ["full"] }
+thiserror = "2"

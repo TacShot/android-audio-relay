@@ -1,0 +1,15 @@
+[package]
+name = "relay-mac"
+description = "macOS client composing all relay slots"
+
+edition = "2021"
+
+[dependencies]
+relay-proto = { path = "../proto" }
+relay-transport = { path = "../transport" }
+relay-audio = { path = "../audio" }
+relay-codec = { path = "../codec" }
+relay-core = { path = "../core" }
+tokio = { version = "1", features = ["full"] }
+clap = { version = "4", features = ["derive"] }
+thiserror = "2"

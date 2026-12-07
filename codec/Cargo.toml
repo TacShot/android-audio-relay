@@ -1,0 +1,8 @@
+[package]
+name = "relay-codec"
+description = "Codec abstraction, starting with raw PCM16"
+
+edition = "2021"
+
+[dependencies]
+relay-proto = { path = "../proto" }

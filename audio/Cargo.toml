@@ -1,0 +1,8 @@
+[package]
+name = "relay-audio"
+description = "Audio input/output trait abstractions"
+
+edition = "2021"
+
+[dependencies]
+thiserror = "2"

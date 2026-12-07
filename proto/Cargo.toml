@@ -1,0 +1,7 @@
+[package]
+name = "relay-proto"
+description = "Wire protocol types, framing, CRC, and protocol constants"
+
+edition = "2021"
+
+[dependencies]
