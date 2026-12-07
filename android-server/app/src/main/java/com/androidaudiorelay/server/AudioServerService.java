@@ -176,12 +176,23 @@ public class AudioServerService extends Service {
     // ========================================================================
     private void handleControl(Socket sock) {
         try (InputStream in = sock.getInputStream(); OutputStream out = sock.getOutputStream()) {
-            byte[] header = new byte[28];
+            byte[] headerAndCrc = new byte[32]; // 28 header + 4 CRC
             while (running && !sock.isClosed()) {
-                int got = readFully(in, header);
-                if (got != 28) break;
+                int got = readFully(in, headerAndCrc);
+                if (got != 32) break;
 
+                // Verify CRC over header (first 28 bytes)
+                int expectedCrc = ByteBuffer.wrap(headerAndCrc, 28, 4).order(ByteOrder.LITTLE_ENDIAN).getInt();
+                int actualCrc = crc32(headerAndCrc, 0, 28);
+                if (expectedCrc != actualCrc) {
+                    Log.w(TAG, "control channel CRC mismatch");
+                    break;
+                }
+
+                byte[] header = new byte[28];
+                System.arraycopy(headerAndCrc, 0, header, 0, 28);
                 if (!checkMagic(header)) break;
+
                 int version = ByteBuffer.wrap(header, 4, 2).order(ByteOrder.LITTLE_ENDIAN).getShort() & 0xFFFF;
                 int msgType = header[6] & 0xFF;
                 int seqNum = ByteBuffer.wrap(header, 8, 4).order(ByteOrder.LITTLE_ENDIAN).getInt();
