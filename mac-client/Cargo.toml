@@ -13,3 +13,4 @@ relay-core = { path = "../core" }
 tokio = { version = "1", features = ["full"] }
 clap = { version = "4", features = ["derive"] }
 thiserror = "2"
+cpal = "0.18"
