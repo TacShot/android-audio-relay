@@ -316,7 +316,7 @@ public class AudioServerService extends Service {
         hb.put((byte) 0x02); // AUDIO_FRAME
         hb.put((byte) 0);    // flags
         hb.putInt(0); // seq_num (simple: not tracked per direction in v1)
-        hb.putInt(0); // timestamp_ns
+        hb.putLong(0); // timestamp_ns
         hb.putShort((short) SAMPLE_RATE);
         hb.put((byte) CHANNELS);
         hb.put((byte) 0x00); // S16LE
