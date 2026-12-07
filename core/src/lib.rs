@@ -79,7 +79,10 @@ where
         loop {
             // Poll downlink (non-blocking, 5 ms budget).
             match time::timeout(Duration::from_millis(5), self.transport.recv_downlink(&mut buf)).await {
-                Ok(Ok(n)) => self.handle_downlink_audio(&mut buf[..n]).await?,
+                Ok(Ok(n)) => {
+                    self.handle_downlink_audio(&mut buf[..n]).await?;
+                    self.missed_heartbeats = 0; // link is alive — we heard from peer
+                }
                 Ok(Err(e)) => return Err(SessionError::Transport(Box::new(e))),
                 Err(_) => {} // timeout — no downlink data this tick
             }
