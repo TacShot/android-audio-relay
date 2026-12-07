@@ -176,5 +176,3 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 **Sarthak Sharma** (GitHub: [TacShot](https://github.com/TacShot))  
 sarthak01112004@gmail.com
-
-Built as a college project — educational use.
