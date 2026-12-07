@@ -1,0 +1,139 @@
+# =============================================================================
+# android-audio-relay — project-wide .gitignore
+# Review and approve before first push. Maintainer: TacShot
+# =============================================================================
+
+# --- OS ---
+.DS_Store
+.AppleDouble
+.LSOverride
+Icon
+._*
+.Spotlight-V100
+.Trashes
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+
+# --- Xcode / Swift (kept out even if Swift is added later) ---
+*.xcodeproj/*
+*.xcworkspace/*
+*.xcuserstate
+*.xccheckout
+build/
+DerivedData/
+*.pbxuser
+!default.pbxuser
+*.mode1v3
+!default.mode1v3
+*.mode2v3
+!default.mode2v3
+*.perspectivev3
+!default.perspectivev3
+xcuserdata/
+*.moved-aside
+*.xcuserstate
+*.xcscmblueprint
+*.xccheckout
+*.cmake
+CMakeScripts/
+
+# --- Android / Gradle ---
+*.apk
+*.aab
+*.apks
+*.dex
+*.class
+*.jar
+*.war
+*.ear
+*.zip
+*.tar.gz
+*.rar
+
+.gradle/
+build/
+captures/
+exports/
+local.properties
+*.iml
+.idea/
+*.keystore
+*.jks
+play-services-*.jar
+google-services.json
+app/build/
+intermediates/
+generated/
+android/app/src/main/assets/*.mp3
+
+# --- Rust / Cargo ---
+target/
+Cargo.lock
+*.rs.bk
+*.d
+./.cargo/
+.vscode/
+# Keep Cargo.lock for binaries, ignore for libraries — adjust per crate
+
+# --- macOS / iOS ---
+*.app
+*.dmg
+*.pkg
+*.bundle
+*.mobileprovision
+*.ipa
+*.xcarchive
+*.plist
+*.entitlements
+
+# --- IDE ---
+.vscode/
+.idea/
+*.sublime-project
+*.sublime-workspace
+*.swp
+*.swo
+*~
+
+# --- Python / tooling ---
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.coverage
+htmlcov/
+.tox/
+.venv/
+venv/
+.env
+
+# --- Secrets / config ---
+secrets.env
+*.env.local
+config.local.json
+*.key
+*.pem
+
+# --- Artifacts / reports (generated at runtime) ---
+artifacts/
+reports/
+*.log
+*.txt
+*.json
+*.csv
+# NOTE: uncomment the two lines below once you confirm which report folders
+# are safe to keep in version control vs. regenerate on every run.
+# artifacts/hyntel-*
+# ~/Desktop/Hyntel Reports/
+
+# --- Scratch / temp ---
+.tmp/
+.tmp.*
+scratch/
+
+# --- Temporary local-only branches / stash ---
+.git-stash-backup/
+
+# End of .gitignore
