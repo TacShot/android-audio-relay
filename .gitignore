@@ -116,6 +116,11 @@ config.local.json
 *.key
 *.pem
 
+# --- Docs kept locally, not tracked (per user request) ---
+ARCHITECTURE.md
+PROJECT_REPORT.md
+PROTOCOL.md
+
 # --- Artifacts / reports (generated at runtime) ---
 artifacts/
 reports/
