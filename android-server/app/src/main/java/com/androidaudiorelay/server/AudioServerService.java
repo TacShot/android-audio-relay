@@ -212,7 +212,7 @@ public class AudioServerService extends Service {
         hb.put((byte) 0x01); // HELLO_ACK
         hb.put((byte) 0);    // flags
         hb.putInt(clientSeq);
-        hb.putInt(0); // timestamp_ns (not used in ack)
+        hb.putLong(0); // timestamp_ns (not used in ack)
         hb.putShort((short) SAMPLE_RATE);
         hb.put((byte) CHANNELS);
         hb.put((byte) 0x00); // S16LE
