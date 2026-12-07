@@ -110,7 +110,9 @@ impl Transport for WifiTcpUdp {
 
     async fn recv_control(&mut self, buf: &mut [u8]) -> Result<usize, Self::Error> {
         let stream = self.control.as_mut().ok_or(WifiError::NotConnected)?;
-        stream.read(buf).await.map_err(WifiError::Io)
+        // Control messages are always 32 bytes (28 header + 4 CRC, no payload)
+        stream.read_exact(&mut buf[..32]).await.map_err(WifiError::Io)?;
+        Ok(32)
     }
 
     async fn recv_downlink(&mut self, buf: &mut [u8]) -> Result<usize, Self::Error> {
