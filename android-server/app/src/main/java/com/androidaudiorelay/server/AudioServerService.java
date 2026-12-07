@@ -319,12 +319,15 @@ public class AudioServerService extends Service {
         hb.putLong(0); // timestamp_ns
         hb.putShort((short) SAMPLE_RATE);
         hb.put((byte) CHANNELS);
-        hb.put((byte) 0x00); // S16LE
+        hb.put((byte) 0x00); // S16Le
         hb.putInt(pcmLen);
         byte[] header = hb.array();
 
-        int crc = crc32(header);
-        crc = crc32WithSeed(crc, pcm, pcmLen);
+        // Compute CRC over header + payload in one pass (matches Rust implementation)
+        byte[] combined = new byte[28 + pcmLen];
+        System.arraycopy(header, 0, combined, 0, 28);
+        System.arraycopy(pcm, 0, combined, 28, pcmLen);
+        int crc = crc32(combined);
 
         ByteBuffer out = ByteBuffer.allocate(28 + pcmLen + 4).order(ByteOrder.LITTLE_ENDIAN);
         out.put(header);
