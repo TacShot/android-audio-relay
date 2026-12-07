@@ -277,6 +277,11 @@ where
         Ok(())
     }
 
+    /// Get mutable reference to the transport (for sending DISCONNECT on Ctrl+C).
+    pub fn transport_mut(&mut self) -> &mut T {
+        &mut self.transport
+    }
+
     async fn send_heartbeat(&mut self) -> Result<(), SessionError> {
         let header = Header {
             version: relay_proto::VERSION,

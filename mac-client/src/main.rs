@@ -12,7 +12,7 @@ use std::collections::VecDeque;
 
 use clap::Parser;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use relay_core::{Session, SessionConfig};
+use relay_core::{Session, SessionConfig, SessionError};
 use relay_proto::{self, Format, Header, MsgType, Packet};
 use relay_transport::{Transport, WifiTcpUdp};
 
@@ -65,9 +65,13 @@ struct Cli {
     #[arg(long, default_value_t = 47111)]
     control_port: u16,
 
-    /// Audio sample rate (default 48000)
-    #[arg(long, default_value_t = 48000)]
+    /// Audio sample rate (default: use cpal device's native rate)
+    #[arg(long, default_value_t = 0)]
     sample_rate: u32,
+
+    /// Output volume multiplier (0.0 = mute, 1.0 = unity, default 1.0)
+    #[arg(long, default_value_t = 1.0)]
+    volume: f32,
 
     /// Receive Android audio and play on Mac speakers (downlink)
     #[arg(long, default_value_t = true)]
@@ -108,6 +112,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let input_config = input_device
         .default_input_config()
         .map_err(|e| format!("input config error: {e}"))?;
+    let input_sample_rate = input_config.sample_rate() as u32;
     let input_config: cpal::StreamConfig = input_config.into();
 
     let input_stream = input_device.build_input_stream(
@@ -123,12 +128,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         None,
     )?;
     input_stream.play()?;
+    eprintln!("relay-mac: input device rate = {} Hz", input_sample_rate);
 
     // ---- cpal output stream (Mac default speaker) ----
     let output_device = host.default_output_device().ok_or("no default output device")?;
     let output_config = output_device
         .default_output_config()
         .map_err(|e| format!("output config error: {e}"))?;
+    let output_sample_rate = output_config.sample_rate() as u32;
     let output_config: cpal::StreamConfig = output_config.into();
 
     let output_stream = output_device.build_output_stream(
@@ -138,9 +145,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             output_ring_clone.drain(data.len(), &mut out);
             for (i, chunk) in data.chunks_mut(2).enumerate() {
                 if i < out.len() {
-                    let s = out[i] as f32 / i16::MAX as f32;
+                    let s = out[i] as f32 / i16::MAX as f32 * cli.volume;
                     for slot in chunk.iter_mut() {
-                        *slot = s;
+                        *slot = s.clamp(-1.0, 1.0);
                     }
                 } else {
                     for slot in chunk.iter_mut() {
@@ -153,6 +160,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         None,
     )?;
     output_stream.play()?;
+    eprintln!("relay-mac: output device rate = {} Hz", output_sample_rate);
+
+    // Use the output device's rate as the session rate (what we play at).
+    // If input differs, cpal handles resampling on its side; we just pass
+    // whatever the device gives us.
+    let session_sample_rate = output_sample_rate;
 
     // ---- Protocol handshake ----
     let mut transport = WifiTcpUdp::new();
@@ -166,7 +179,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             flags: 0,
             seq_num: 0,
             timestamp_ns: 0,
-            sample_rate: cli.sample_rate as u16,
+            sample_rate: session_sample_rate as u16,
             channels: 1,
             format: Format::S16Le,
             payload_len: 0,
@@ -205,12 +218,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         uplink_port, cli.android_ip, downlink_port
     );
 
-    let input = MacDefaultInput::new(input_ring, cli.sample_rate, 1)?;
-    let output = MacDefaultOutput::new(output_ring, cli.sample_rate, 1)?;
+    let input = MacDefaultInput::new(input_ring, input_sample_rate, 1)?;
+    let output = MacDefaultOutput::new(output_ring, output_sample_rate, 1, cli.volume)?;
     let codec = relay_codec::RawPcm16::default();
 
     let config = SessionConfig {
-        sample_rate: cli.sample_rate as u16,
+        sample_rate: session_sample_rate as u16,
         channels: 1,
         enable_downlink: if cli.no_downlink { false } else { cli.downlink },
         enable_uplink: if cli.no_uplink { false } else { cli.uplink },
@@ -220,9 +233,55 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut session = Session::new(config, transport, input, output, codec);
 
     eprintln!("relay-mac: session started, audio flowing both ways");
-    session.run().await?;
+
+    // Run session with Ctrl+C handling
+    let result = run_with_sigint(&mut session).await;
+
+    match result {
+        Ok(()) => eprintln!("relay-mac: session ended normally"),
+        Err(e) => eprintln!("relay-mac: session ended: {e}"),
+    }
 
     Ok(())
+}
+
+/// Run the session with Ctrl+C handling. On Ctrl+C, send DISCONNECT then exit.
+async fn run_with_sigint(session: &mut Session<WifiTcpUdp, MacDefaultInput, MacDefaultOutput, relay_codec::RawPcm16>) -> Result<(), SessionError> {
+    use tokio::signal;
+
+    let sigint_future = signal::ctrl_c();
+
+    tokio::pin!(sigint_future);
+
+    loop {
+        tokio::select! {
+            result = session.run() => {
+                return result;
+            }
+            _ = sigint_future => {
+                eprintln!("relay-mac: Ctrl+C received, sending DISCONNECT...");
+                // Send DISCONNECT on control channel
+                let disconnect = Packet {
+                    header: Header {
+                        version: relay_proto::VERSION,
+                        msg_type: MsgType::Disconnect,
+                        flags: 0,
+                        seq_num: 0,
+                        timestamp_ns: 0,
+                        sample_rate: 0,
+                        channels: 0,
+                        format: Format::S16Le,
+                        payload_len: 0,
+                    },
+                    payload: Vec::new(),
+                };
+                let mut wire = Vec::new();
+                disconnect.encode(&mut wire);
+                let _ = session.transport_mut().send_control(&wire).await;
+                return Err(SessionError::LinkDead);
+            }
+        }
+    }
 }
 
 /// Real macOS audio input slot backed by cpal default input device.
@@ -263,11 +322,12 @@ pub struct MacDefaultOutput {
     ring: Arc<AudioRing>,
     sample_rate: u32,
     channels: u8,
+    volume: f32,
 }
 
 impl MacDefaultOutput {
-    pub fn new(ring: Arc<AudioRing>, sample_rate: u32, channels: u8) -> Result<Self, MacAudioError> {
-        Ok(Self { ring, sample_rate, channels })
+    pub fn new(ring: Arc<AudioRing>, sample_rate: u32, channels: u8, volume: f32) -> Result<Self, MacAudioError> {
+        Ok(Self { ring, sample_rate, channels, volume })
     }
 }
 
@@ -275,7 +335,7 @@ impl relay_audio::AudioOutput for MacDefaultOutput {
     type Error = MacAudioError;
 
     async fn start(&mut self) -> Result<(), Self::Error> {
-        eprintln!("relay-mac: audio output started (cpal default output)");
+        eprintln!("relay-mac: audio output started (cpal default output, volume={})", self.volume);
         Ok(())
     }
 
