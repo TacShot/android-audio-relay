@@ -169,7 +169,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         "relay-mac: received {} bytes: {:02x?}",
         n, &buf[..n.min(32)]
     );
-    let ack = Packet::decode(&buf[..n]).ok_or("invalid HELLO_ACK")?;
+    let _ack = Packet::decode(&buf[..n]).ok_or("invalid HELLO_ACK")?;
     eprintln!("relay-mac: HELLO_ACK received");
 
     // Bind UDP audio sockets:
