@@ -32,6 +32,10 @@ pub struct SessionConfig {
     pub max_missed_heartbeats: u32,
     /// Jitter buffer size in frames (each frame = frame_size_samples samples).
     pub jitter_buffer_frames: usize,
+    /// Receive audio from peer and play on local speaker (downlink).
+    pub enable_downlink: bool,
+    /// Send local mic audio to peer (uplink).
+    pub enable_uplink: bool,
 }
 
 impl Default for SessionConfig {
@@ -41,7 +45,9 @@ impl Default for SessionConfig {
             channels: relay_proto::DEFAULT_CHANNELS,
             heartbeat_interval: Duration::from_secs(1),
             max_missed_heartbeats: 3,
-            jitter_buffer_frames: 4, // ~40 ms at 10 ms frames
+            jitter_buffer_frames: 2, // ~20 ms at 10 ms frames
+            enable_downlink: true,
+            enable_uplink: true,
         }
     }
 }
@@ -51,7 +57,6 @@ impl Default for SessionConfig {
 /// silence.
 pub struct JitterBuffer {
     frames: Mutex<VecDeque<Vec<i16>>>,
-    next_seq: Mutex<u32>,
     max_frames: usize,
 }
 
@@ -59,45 +64,36 @@ impl JitterBuffer {
     pub fn new(max_frames: usize) -> Self {
         Self {
             frames: Mutex::new(VecDeque::new()),
-            next_seq: Mutex::new(0),
             max_frames,
         }
     }
 
     /// Push a decoded frame into the buffer. Drops oldest if full.
-    pub fn push(&self, seq: u32, samples: Vec<i16>) {
+    /// Sequence number is advisory — frames are played in arrival order.
+    pub fn push(&self, _seq: u32, samples: Vec<i16>) {
         let mut lock = self.frames.lock().unwrap();
-        let mut next = self.next_seq.lock().unwrap();
 
-        // Drop stale frames that are behind our play position
-        while lock.len() >= self.max_frames {
+        // Drop oldest if buffer full
+        if lock.len() >= self.max_frames {
             lock.pop_front();
-            *next = next.wrapping_add(1);
         }
 
-        // If this frame is for our expected sequence, store it
-        if seq == *next {
-            lock.push_back(samples);
-            *next = next.wrapping_add(1);
-        }
+        lock.push_back(samples);
     }
 
-    /// Pop the next frame in sequence. Returns silence if buffer is empty.
+    pub fn len(&self) -> usize {
+        self.frames.lock().unwrap().len()
+    }
+
+    /// Pop the next frame in FIFO order. Returns silence if buffer is empty.
     pub fn pop(&self, frame_size: usize) -> Vec<i16> {
         let mut lock = self.frames.lock().unwrap();
-        let mut next = self.next_seq.lock().unwrap();
-
         if let Some(samples) = lock.pop_front() {
-            *next = next.wrapping_add(1);
             samples
         } else {
             // Silence concealment
             vec![0i16; frame_size]
         }
-    }
-
-    pub fn len(&self) -> usize {
-        self.frames.lock().unwrap().len()
     }
 }
 
@@ -160,18 +156,22 @@ where
             let now = time::Instant::now();
             let sleep_for = next_output.min(next_heartbeat).saturating_duration_since(now);
 
-            // 1. Downlink: receive → decode → jitter buffer (with timeout aligned to next timer)
-            match time::timeout(sleep_for, self.transport.recv_downlink(&mut buf)).await {
-                Ok(Ok(n)) => {
-                    self.handle_downlink_audio_jitter(&mut buf[..n], &jitter, frame_size)?;
-                    self.missed_heartbeats = 0; // link is alive
+            // 1. Downlink: receive → decode → jitter buffer
+            if self.config.enable_downlink {
+                match time::timeout(sleep_for, self.transport.recv_downlink(&mut buf)).await {
+                    Ok(Ok(n)) => {
+                        self.handle_downlink_audio_jitter(&mut buf[..n], &jitter, frame_size)?;
+                        self.missed_heartbeats = 0; // link is alive
+                    }
+                    Ok(Err(e)) => return Err(SessionError::Transport(Box::new(e))),
+                    Err(_) => {} // timeout — no downlink data before next timer event
                 }
-                Ok(Err(e)) => return Err(SessionError::Transport(Box::new(e))),
-                Err(_) => {} // timeout — no downlink data before next timer event
             }
 
             // 2. Uplink: read mic → encode → send (returns immediately if no data)
-            let _ = self.read_uplink_frame_nonblocking(frame_size).await;
+            if self.config.enable_uplink {
+                let _ = self.read_uplink_frame_nonblocking(frame_size).await;
+            }
 
             // 3. Timer dispatch
             let now = time::Instant::now();
@@ -184,11 +184,13 @@ where
                 next_heartbeat = now + self.config.heartbeat_interval;
             }
             if now >= next_output {
-                let samples = jitter_out.pop(frame_size);
-                self.output
-                    .write_frame(&samples)
-                    .await
-                    .map_err(|e| SessionError::Audio(Box::new(e)))?;
+                if self.config.enable_downlink {
+                    let samples = jitter_out.pop(frame_size);
+                    self.output
+                        .write_frame(&samples)
+                        .await
+                        .map_err(|e| SessionError::Audio(Box::new(e)))?;
+                }
                 next_output = now + output_interval;
             }
         }

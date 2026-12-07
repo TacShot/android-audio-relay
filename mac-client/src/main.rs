@@ -68,6 +68,14 @@ struct Cli {
     /// Audio sample rate (default 48000)
     #[arg(long, default_value_t = 48000)]
     sample_rate: u32,
+
+    /// Receive Android audio and play on Mac speakers (downlink)
+    #[arg(long, default_value_t = true)]
+    downlink: bool,
+
+    /// Send Mac mic audio to Android speaker (uplink)
+    #[arg(long, default_value_t = true)]
+    uplink: bool,
 }
 
 #[tokio::main]
@@ -196,6 +204,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let config = SessionConfig {
         sample_rate: cli.sample_rate as u16,
         channels: 1,
+        enable_downlink: cli.downlink,
+        enable_uplink: cli.uplink,
         ..Default::default()
     };
 
