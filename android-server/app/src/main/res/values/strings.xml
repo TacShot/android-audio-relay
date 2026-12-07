@@ -1,3 +1,3 @@
-resources {
-    name 'app'
-}
+<resources>
+    <string name="app_name">Audio Relay Server</string>
+</resources>

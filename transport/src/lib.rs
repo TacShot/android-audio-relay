@@ -137,6 +137,18 @@ impl Transport for WifiTcpUdp {
     }
 }
 
+impl WifiTcpUdp {
+    /// Set the remote address for the downlink socket (Mac -> Android audio).
+    pub fn set_remote_downlink(&mut self, addr: SocketAddr) {
+        self.remote_downlink = Some(addr);
+    }
+
+    /// Set the remote address for the uplink socket (Android -> Mac audio).
+    pub fn set_remote_uplink(&mut self, addr: SocketAddr) {
+        self.remote_uplink = Some(addr);
+    }
+}
+
 impl Drop for WifiTcpUdp {
     fn drop(&mut self) {
         // Best-effort: sockets are closed when dropped by the runtime.

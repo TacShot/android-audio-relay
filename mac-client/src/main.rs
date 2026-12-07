@@ -6,13 +6,15 @@
 //! Slots are wired together in `main`:
 //!   WifiTcpUdp  +  MacDefaultInput (cpal)  +  MacDefaultOutput (cpal)  +  RawPcm16
 
+use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 use std::collections::VecDeque;
 
 use clap::Parser;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use relay_core::{Session, SessionConfig};
-use relay_transport::WifiTcpUdp;
+use relay_proto::{self, Format, Header, MsgType, Packet};
+use relay_transport::{Transport, WifiTcpUdp};
 
 /// Placeholder error for audio slots not yet wired to a real backend.
 #[derive(Debug, thiserror::Error)]
@@ -32,8 +34,6 @@ impl AudioRing {
         }
     }
 
-    /// Push interleaved i16 samples into the ring. Drops oldest samples if
-    /// the ring would grow unbounded (backpressure for a prototype).
     fn push(&self, samples: &[i16]) {
         let mut lock = self.buf.lock().unwrap();
         let cap = 9600; // ~200 ms at 48 kHz mono
@@ -43,7 +43,6 @@ impl AudioRing {
         lock.extend(samples.iter().copied());
     }
 
-    /// Drain up to `n` interleaved i16 samples from the ring.
     fn drain(&self, n: usize, out: &mut Vec<i16>) {
         let mut lock = self.buf.lock().unwrap();
         out.clear();
@@ -52,10 +51,6 @@ impl AudioRing {
                 out.push(s);
             }
         }
-    }
-
-    fn len(&self) -> usize {
-        self.buf.lock().unwrap().len()
     }
 }
 
@@ -79,7 +74,8 @@ struct Cli {
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let cli = Cli::parse();
 
-    let _addr: std::net::SocketAddr = format!("{}:{}", cli.android_ip, cli.control_port).parse()?;
+    let android_ip: std::net::IpAddr = cli.android_ip.parse()?;
+    let control_addr: SocketAddr = SocketAddr::new(android_ip, cli.control_port);
 
     // Shared rings: input ring fills from cpal mic callback, session drains.
     // Output ring fills from session, cpal speaker callback drains.
@@ -88,7 +84,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let input_ring_clone = Arc::clone(&input_ring);
     let output_ring_clone = Arc::clone(&output_ring);
-    let sample_rate = cli.sample_rate;
 
     // ---- cpal input stream (Mac microphone) ----
     let host = cpal::default_host();
@@ -96,12 +91,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let input_config = input_device
         .default_input_config()
         .map_err(|e| format!("input config error: {e}"))?;
-    let input_config = input_config.into();
+    let input_config: cpal::StreamConfig = input_config.into();
 
     let input_stream = input_device.build_input_stream(
         input_config,
         move |data: &[f32], _: &cpal::InputCallbackInfo| {
-            // Convert f32 -> i16 and push into the input ring.
             let samples: Vec<i16> = data
                 .iter()
                 .map(|&s| (s.clamp(-1.0, 1.0) * i16::MAX as f32) as i16)
@@ -118,12 +112,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let output_config = output_device
         .default_output_config()
         .map_err(|e| format!("output config error: {e}"))?;
-    let output_config = output_config.into();
+    let output_config: cpal::StreamConfig = output_config.into();
 
     let output_stream = output_device.build_output_stream(
         output_config,
         move |data: &mut [f32], _: &cpal::OutputCallbackInfo| {
-            // Pull i16 from output ring, convert i16 -> f32, fill silence if empty.
             let mut out = Vec::new();
             output_ring_clone.drain(data.len(), &mut out);
             for (i, chunk) in data.chunks_mut(2).enumerate() {
@@ -144,9 +137,55 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     )?;
     output_stream.play()?;
 
-    let transport = WifiTcpUdp::new();
-    let input = MacDefaultInput::new(input_ring, sample_rate, 1)?;
-    let output = MacDefaultOutput::new(output_ring, sample_rate, 1)?;
+    // ---- Protocol handshake ----
+    let mut transport = WifiTcpUdp::new();
+    transport.connect_control(control_addr).await?;
+
+    // Send HELLO
+    let hello = Packet {
+        header: Header {
+            version: relay_proto::VERSION,
+            msg_type: MsgType::Hello,
+            flags: 0,
+            seq_num: 0,
+            timestamp_ns: 0,
+            sample_rate: cli.sample_rate as u16,
+            channels: 1,
+            format: Format::S16Le,
+            payload_len: 0,
+        },
+        payload: Vec::new(),
+    };
+    let mut wire = Vec::new();
+    hello.encode(&mut wire);
+    transport.send_control(&wire).await?;
+    eprintln!("relay-mac: HELLO sent to {}", cli.android_ip);
+
+    // Receive HELLO_ACK
+    let mut buf = [0u8; 2048];
+    let n = transport.recv_control(&mut buf).await?;
+    let _ack = Packet::decode(&buf[..n]).ok_or("invalid HELLO_ACK")?;
+    eprintln!("relay-mac: HELLO_ACK received");
+
+    // Bind UDP audio sockets:
+    //   downlink socket (Mac receives Android->Mac audio) on port 47113
+    //   uplink socket (Mac sends Mac->Android audio) on port 47112
+    let downlink_port = relay_proto::DOWNLINK_PORT; // 47112 - Android listens here for Mac->Android
+    let uplink_port = relay_proto::UPLINK_PORT;     // 47113 - Android sends here for Android->Mac
+
+    // Mac binds downlink (receive) to UPLINK_PORT (47113) because Android sends uplink audio there
+    // Mac binds uplink (send) to DOWNLINK_PORT (47112) because Android listens on downlink port
+    transport.bind_audio(uplink_port, downlink_port).await?;
+
+    // Pre-set remote uplink so Mac can send audio to Android before receiving anything
+    transport.set_remote_uplink(SocketAddr::new(android_ip, downlink_port));
+    eprintln!(
+        "relay-mac: audio sockets bound (downlink rx on {}, uplink tx to {}:{})",
+        uplink_port, cli.android_ip, downlink_port
+    );
+
+    let input = MacDefaultInput::new(input_ring, cli.sample_rate, 1)?;
+    let output = MacDefaultOutput::new(output_ring, cli.sample_rate, 1)?;
     let codec = relay_codec::RawPcm16::default();
 
     let config = SessionConfig {
@@ -157,14 +196,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let mut session = Session::new(config, transport, input, output, codec);
 
-    eprintln!("relay-mac: connecting to {}", cli.android_ip);
+    eprintln!("relay-mac: session started, audio flowing both ways");
     session.run().await?;
 
     Ok(())
 }
 
 /// Real macOS audio input slot backed by cpal default input device.
-/// Samples arrive via cpal callback into `ring`; `read_frame()` drains them.
 pub struct MacDefaultInput {
     ring: Arc<AudioRing>,
     sample_rate: u32,
@@ -198,7 +236,6 @@ impl relay_audio::AudioInput for MacDefaultInput {
 }
 
 /// Real macOS audio output slot backed by cpal default output device.
-/// `write_frame()` pushes samples into `ring`; cpal callback drains them.
 pub struct MacDefaultOutput {
     ring: Arc<AudioRing>,
     sample_rate: u32,

@@ -11,19 +11,18 @@
 
     <application
         android:allowBackup="false"
-        android:icon="@mipmap/ic_launcher"
         android:label="Audio Relay Server"
         android:theme="@style/Theme.AppCompat.Light.NoActionBar"
         android:usesCleartextTraffic="true">
 
         <service
-            android:name=".server.AudioServerService"
+            android:name=".AudioServerService"
             android:enabled="true"
             android:exported="false"
-            android:foregroundServiceType="microphone|playback" />
+            android:foregroundServiceType="microphone|mediaPlayback" />
 
         <activity
-            android:name=".server.MainActivity"
+            android:name=".MainActivity"
             android:exported="true"
             android:theme="@style/Theme.AppCompat.Light.NoActionBar">
             <intent-filter>
